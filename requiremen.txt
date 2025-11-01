@@ -1,0 +1,94 @@
+Project: Telegram Petty Cash Bot with Manual Approval
+
+Build a Python application for a Telegram bot to manage community petty cash. The bot will use a MySQL database (schema provided below) and feature a manual, operator-driven approval process via a simple web dashboard.
+
+Technology Stack
+- Language: Python
+- Bot Framework: python-telegram-bot (v20.0+)
+- Web Framework (Admin Panel): Flask
+- Database: MySQL
+- DB Driver: mysql-connector-python
+- Scheduler: APScheduler
+- Environment: Use python-dotenv to load secrets from a .env file.
+
+Database Schema (MySQL)
+The application will connect to an existing MySQL database that uses the following schema. (This schema is in my transaksi.sql file).
+
+Project File Structure
+Please scaffold the following file structure:
+
+/ ├── .env # Stores all secrets 
+  ├── config.py # Loads secrets from .env 
+  ├── bot.py # Main file for Telegram bot logic 
+  ├── admin_app.py # Flask app for the operator dashboard 
+  ├── database.py # Helper functions for all SQL queries 
+  ├── scheduler.py # Logic for reminder and invoice creation jobs 
+  ├── requirements.txt # List of all Python libraries 
+  ├── /templates │ 
+      ├── admin.html # HTML for the admin dashboard  
+      └── login.html # Simple password login page 
+  └── /uploads # Directory to store submitted receipt images
+
+CORE LOGIC REQUIREMENTS
+1. Configuration (config.py and .env) The .env file must define:
+
+- TELEGRAM_BOT_TOKEN
+- DB_HOST
+- DB_USER
+- DB_PASSWORD
+- DB_NAME
+- ADMIN_PASSWORD (for the Flask dashboard)
+- QRIS_IMAGE_URL (a static URL/link to the QRIS barcode)
+
+2. Database Helper (database.py) Create functions for all database interactions. Do NOT hardcode SQL in other files. Examples: get_member(telegram_id), create_invoice(member_id, month, year, amount), get_unpaid_debt(member_id), get_oldest_unpaid_invoice(member_id), update_invoice_status(invoice_id, status), set_invoice_pending(invoice_id, receipt_path), get_pending_invoices().
+
+3. Telegram Bot (bot.py) - Functions 2, 3, 4 Use python-telegram-bot with asyncio.
+
+- Function 4: /start and /help
+-- Reply with a static welcome message explaining the commands: /check (to see your debt) and /pay (to submit a payment receipt).
+
+- Function 2: /check
+-- Get the user's telegram_id.
+-- Call database.get_unpaid_debt(telegram_id).
+-- Reply to the user: "Your total outstanding balance is Rp [SUM]." or "You are all paid up! Thank you."
+
+- Function 3 (Part 1): /pay (Payment Submission)
+-- This should be a ConversationHandler.
+-- Step 1: User sends /pay. Bot checks if they have any 'UNPAID' invoices. If not, stop.
+-- Step 2: Bot replies, "You have an outstanding balance. Please upload your receipt image to confirm payment."
+-- Step 3: User sends an image. The bot downloads the photo to the /uploads directory.
+-- Step 4: The bot calls database.get_oldest_unpaid_invoice(user_id).
+-- Step 5: The bot calls database.set_invoice_pending(invoice_id, image_path), which runs an UPDATE query to set the status to 'PENDING', receipt_url to the file path, and submitted_at to NOW().
+-- Step 6: Bot replies, "Thank you! Your receipt has been submitted and is now awaiting approval from an operator."
+
+4. Scheduler (scheduler.py) - Function 1 Use APScheduler. This can run in a separate process or in the main bot.py thread.
+
+- Job 1: Monthly Invoice Creation
+-- Run on the 1st of every month.
+-- Logic: Get all is_active members. For each member, call database.create_invoice() to create a new UNPAID invoice for the current month (e.g., amount Rp. 10,000).
+
+- Job 2: Payment Reminders
+-- Run on a schedule (e.g., 5th, 10th, and 28th of the month).
+-- Logic: Find all members who have an Invoice with status = 'UNPAID' for the current month.
+-- For each member, send a reminder message: "Reminder: Your petty cash for [Month] is due. Please pay and use /pay to submit your receipt."
+-- Attach the static QRIS barcode image (from QRIS_IMAGE_URL in config) to this message.
+
+5. Admin Panel (admin_app.py) - Function 3 (Part 2) Create a simple Flask web server.
+
+- Login: Protect the entire site with a simple password check (using ADMIN_PASSWORD from config).
+- Dashboard (/):
+-- This page must query the database (call database.get_pending_invoices()) and display a list of all invoices where status = 'PENDING'.
+-- Show a table with: Member Name, Due Month/Year, Amount, Submitted At, and a link to the receipt_url (the image).
+-- Next to each row, add two buttons (or links): "Approve" and "Reject".
+
+- Approve Route (/approve/<invoice_id>):
+-- Calls database.update_invoice_status(invoice_id, 'PAID').
+-- After successful update, it must use the bot (from bot.py) to send a message to the member_id of that invoice: "Your payment for [Month/Year] has been approved! Thank you."
+-- Redirects back to the admin dashboard.
+
+- Reject Route (/reject/<invoice_id>):
+-- Calls a function to reset the invoice: UPDATE Invoice SET status = 'UNPAID', receipt_url = NULL, submitted_at = NULL WHERE invoice_id = [invoice_id].
+-- After successful update, it must use the bot to send a message to the member_id: "Your payment for [Month/Year] was rejected. Please check your receipt and resubmit using /pay."
+-- Redirects back to the admin dashboard.
+
+
